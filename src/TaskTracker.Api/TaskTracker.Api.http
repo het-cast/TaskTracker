@@ -1,19 +1,31 @@
-@baseUrl = https://localhost:XXXX
+@baseUrl = https://localhost:7201
 
-### Create
+# Chained variables: run the named request first, then anything that uses its id.
+# Tag names must be unique, so re-running "Create tag" gives 409 the second time (by design).
+@projectId = {{createProject.response.body.$.id}}
+@taskId = {{createTask.response.body.$.id}}
+@bugTagId = {{createTagBug.response.body.$.id}}
+@uiTagId = {{createTagUi.response.body.$.id}}
+
+###############################################################################
+# PROJECTS
+###############################################################################
+
+### Create project
+# @name createProject
 POST {{baseUrl}}/api/projects
 Content-Type: application/json
 
 { "name": "Website Revamp", "description": "Q1 redesign" }
 
-### Get all
+### Get all projects (taskCount comes from a SQL COUNT subquery)
 GET {{baseUrl}}/api/projects
 
-### Get by id (paste an id from the create response)
-GET {{baseUrl}}/api/projects/PASTE-ID
+### Get project by id
+GET {{baseUrl}}/api/projects/{{projectId}}
 
-### Update
-PUT {{baseUrl}}/api/projects/PASTE-ID
+### Update project
+PUT {{baseUrl}}/api/projects/{{projectId}}
 Content-Type: application/json
 
 { "name": "Website Revamp v2", "description": null }
@@ -27,5 +39,116 @@ Content-Type: application/json
 ### Not found → 404 ProblemDetails
 GET {{baseUrl}}/api/projects/00000000-0000-0000-0000-000000000001
 
-### Delete
-DELETE {{baseUrl}}/api/projects/PASTE-ID
+###############################################################################
+# TAGS
+###############################################################################
+
+### Create tag "bug"
+# @name createTagBug
+POST {{baseUrl}}/api/tags
+Content-Type: application/json
+
+{ "name": "bug" }
+
+### Create tag "ui"
+# @name createTagUi
+POST {{baseUrl}}/api/tags
+Content-Type: application/json
+
+{ "name": "ui" }
+
+### Duplicate tag → 409 Conflict
+POST {{baseUrl}}/api/tags
+Content-Type: application/json
+
+{ "name": "bug" }
+
+### Get all tags (ordered by name)
+GET {{baseUrl}}/api/tags
+
+### Get tag by id
+GET {{baseUrl}}/api/tags/{{bugTagId}}
+
+###############################################################################
+# TASKS
+###############################################################################
+
+### Create task (due date with +05:30 → comes back as 12:30Z)
+# @name createTask
+POST {{baseUrl}}/api/projects/{{projectId}}/tasks
+Content-Type: application/json
+
+{
+  "title": "Fix login button",
+  "description": "Button does nothing on Safari",
+  "dueDate": "2026-12-31T18:00:00+05:30"
+}
+
+### Create a second task (no due date → sorts last)
+POST {{baseUrl}}/api/projects/{{projectId}}/tasks
+Content-Type: application/json
+
+{ "title": "Write release notes" }
+
+### Create task in missing project → 404
+POST {{baseUrl}}/api/projects/00000000-0000-0000-0000-000000000001/tasks
+Content-Type: application/json
+
+{ "title": "Orphan task" }
+
+### Assign tags (full replacement; [] removes all)
+PUT {{baseUrl}}/api/tasks/{{taskId}}/tags
+Content-Type: application/json
+
+{ "tagIds": ["{{bugTagId}}", "{{uiTagId}}"] }
+
+### Assign a tag that doesn't exist → 404
+PUT {{baseUrl}}/api/tasks/{{taskId}}/tags
+Content-Type: application/json
+
+{ "tagIds": ["00000000-0000-0000-0000-000000000001"] }
+
+### Get task by id (tags ordered by name)
+GET {{baseUrl}}/api/tasks/{{taskId}}
+
+### Paged list (watch the terminal: COUNT query + LEFT JOIN query)
+GET {{baseUrl}}/api/projects/{{projectId}}/tasks?page=1&pageSize=1
+
+### Filter by status + search (case-insensitive)
+GET {{baseUrl}}/api/projects/{{projectId}}/tasks?status=InProgress&search=LOGIN
+
+### pageSize over the cap → 400
+GET {{baseUrl}}/api/projects/{{projectId}}/tasks?pageSize=500
+
+### Update task (status → InProgress)
+PUT {{baseUrl}}/api/tasks/{{taskId}}
+Content-Type: application/json
+
+{
+  "title": "Fix login button",
+  "description": "Button does nothing on Safari",
+  "dueDate": "2026-12-31T18:00:00+05:30",
+  "status": "InProgress"
+}
+
+### Invalid status → 400
+PUT {{baseUrl}}/api/tasks/{{taskId}}
+Content-Type: application/json
+
+{ "title": "Fix login button", "status": "Blocked" }
+
+### Project now shows taskCount = 2
+GET {{baseUrl}}/api/projects/{{projectId}}
+
+###############################################################################
+# CLEANUP (run last)
+###############################################################################
+
+### Delete task
+DELETE {{baseUrl}}/api/tasks/{{taskId}}
+
+### Delete tag
+DELETE {{baseUrl}}/api/tags/{{bugTagId}}
+
+### Delete project (cascades to its remaining tasks)
+DELETE {{baseUrl}}/api/projects/{{projectId}}

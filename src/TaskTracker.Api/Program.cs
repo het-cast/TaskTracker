@@ -1,10 +1,16 @@
+using System.Text.Json.Serialization;
 using TaskTracker.Api.ExceptionHandling;
 using TaskTracker.Application;
 using TaskTracker.Infrastructure;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllers();
+builder
+    .Services.AddControllers()
+    // Enums as "InProgress" instead of 1, in both responses and request bodies.
+    .AddJsonOptions(options =>
+        options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter())
+    );
 builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails(); // standard RFC 9457 error format
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
