@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using TaskTracker.Application.Common.Interfaces;
 using TaskTracker.Infrastructure.Persistence;
 
 namespace TaskTracker.Infrastructure;
@@ -17,6 +18,10 @@ public static class DependencyInjection
 
         services.AddDbContext<AppDbContext>(options =>
             options.UseNpgsql(connectionString).UseSnakeCaseNamingConvention()
+        );
+
+        services.AddScoped<IApplicationDbContext>(serviceProvider =>
+            serviceProvider.GetRequiredService<AppDbContext>()
         );
 
         return services;

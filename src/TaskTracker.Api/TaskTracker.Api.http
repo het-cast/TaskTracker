@@ -1,5 +1,31 @@
-@TaskTracker.Api_HostAddress = http://localhost:5029
+@baseUrl = https://localhost:XXXX
 
-Accept: application/json
+### Create
+POST {{baseUrl}}/api/projects
+Content-Type: application/json
 
-###
+{ "name": "Website Revamp", "description": "Q1 redesign" }
+
+### Get all
+GET {{baseUrl}}/api/projects
+
+### Get by id (paste an id from the create response)
+GET {{baseUrl}}/api/projects/PASTE-ID
+
+### Update
+PUT {{baseUrl}}/api/projects/PASTE-ID
+Content-Type: application/json
+
+{ "name": "Website Revamp v2", "description": null }
+
+### Validation error → 400
+POST {{baseUrl}}/api/projects
+Content-Type: application/json
+
+{ "name": "" }
+
+### Not found → 404 ProblemDetails
+GET {{baseUrl}}/api/projects/00000000-0000-0000-0000-000000000001
+
+### Delete
+DELETE {{baseUrl}}/api/projects/PASTE-ID

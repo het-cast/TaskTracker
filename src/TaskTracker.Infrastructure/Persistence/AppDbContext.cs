@@ -1,9 +1,12 @@
 using Microsoft.EntityFrameworkCore;
+using TaskTracker.Application.Common.Interfaces;
 using TaskTracker.Domain.Entities;
 
 namespace TaskTracker.Infrastructure.Persistence;
 
-public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
+public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
+    : DbContext(options),
+        IApplicationDbContext
 {
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<TaskItem> TaskItems => Set<TaskItem>();
