@@ -36,6 +36,12 @@ Content-Type: application/json
 
 { "name": "" }
 
+### Description over 500 chars → 400 (regression: used to pass validation and fail in the DB with a 500)
+POST {{baseUrl}}/api/projects
+Content-Type: application/json
+
+{ "name": "Too long", "description": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }
+
 ### Not found → 404 ProblemDetails
 GET {{baseUrl}}/api/projects/00000000-0000-0000-0000-000000000001
 
@@ -131,11 +137,12 @@ Content-Type: application/json
   "status": "InProgress"
 }
 
-### Invalid status → 400
+### Invalid status → 400 (regression: must not expose internal type names)
 PUT {{baseUrl}}/api/tasks/{{taskId}}
 Content-Type: application/json
 
 { "title": "Fix login button", "status": "Blocked" }
+# Expect errors["$.status"] = ["The input was not valid."], with no .NET type names in the message.
 
 ### Project now shows taskCount = 2
 GET {{baseUrl}}/api/projects/{{projectId}}
@@ -147,8 +154,11 @@ GET {{baseUrl}}/api/projects/{{projectId}}
 ### Delete task
 DELETE {{baseUrl}}/api/tasks/{{taskId}}
 
-### Delete tag
+### Delete tag "bug"
 DELETE {{baseUrl}}/api/tags/{{bugTagId}}
+
+### Delete tag "ui" (both tags must go, or the next run's "Create tag" requests return 409)
+DELETE {{baseUrl}}/api/tags/{{uiTagId}}
 
 ### Delete project (cascades to its remaining tasks)
 DELETE {{baseUrl}}/api/projects/{{projectId}}

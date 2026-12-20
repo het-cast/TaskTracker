@@ -8,6 +8,6 @@ public sealed record UpdateProjectRequest
     [MaxLength(100)]
     public string Name { get; init; } = string.Empty;
 
-    [MaxLength(1000)]
+    [MaxLength(500)] // must match HasMaxLength(500) in ProjectConfiguration, or the DB rejects it with a 500
     public string? Description { get; init; }
 }

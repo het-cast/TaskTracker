@@ -7,10 +7,17 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
 builder
     .Services.AddControllers()
-    // Enums as "InProgress" instead of 1, in both responses and request bodies.
     .AddJsonOptions(options =>
-        options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter())
-    );
+    {
+        // Enums as "InProgress" instead of 1, in both responses and request bodies.
+        options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
+
+        // Malformed JSON → generic "The input was not valid." instead of the raw
+        // System.Text.Json message, which exposes internal type names
+        // (TaskTracker.Domain.Enums.TaskItemStatus). The error key ("$.status") still
+        // tells the client which field is wrong.
+        options.AllowInputFormatterExceptionMessages = false;
+    });
 builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails(); // standard RFC 9457 error format
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
