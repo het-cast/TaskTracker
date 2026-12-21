@@ -1,10 +1,14 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TaskTracker.Api.Authorization;
 using TaskTracker.Application.Tags;
 
 namespace TaskTracker.Api.Controllers;
 
 [ApiController]
 [Route("api/tags")]
+// Every action needs a token (global fallback policy) → document the 401 once, on the class.
+[ProducesResponseType(StatusCodes.Status401Unauthorized)]
 public sealed class TagsController : ControllerBase
 {
     private readonly ITagService _tagService;
@@ -46,8 +50,13 @@ public sealed class TagsController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = tag.Id }, tag);
     }
 
+    // Tags are shared by everyone: deleting one unlinks it from ALL users' tasks,
+    // so it's restricted. Authenticated non-admins get 403 (we know who they are; they
+    // just aren't allowed), unlike other users' projects which are 404.
+    [Authorize(Policy = Policies.AdminOnly)]
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {

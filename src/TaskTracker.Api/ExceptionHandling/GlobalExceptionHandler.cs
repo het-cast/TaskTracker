@@ -28,6 +28,11 @@ internal sealed class GlobalExceptionHandler : IExceptionHandler
     {
         (int statusCode, string title) = exception switch
         {
+            ValidationException => (
+                StatusCodes.Status400BadRequest,
+                "One or more validation errors occurred."
+            ),
+            UnauthorizedException => (StatusCodes.Status401Unauthorized, "Unauthorized"),
             NotFoundException => (StatusCodes.Status404NotFound, "Resource not found"),
             ConflictException => (StatusCodes.Status409Conflict, "Conflict"),
             _ => (StatusCodes.Status500InternalServerError, "An unexpected error occurred"),
@@ -50,17 +55,36 @@ internal sealed class GlobalExceptionHandler : IExceptionHandler
             {
                 HttpContext = httpContext,
                 Exception = exception,
-                ProblemDetails = new ProblemDetails
-                {
-                    Status = statusCode,
-                    Title = title,
-                    // Never leak internal exception messages or stack traces for 500s.
-                    Detail =
-                        statusCode == StatusCodes.Status500InternalServerError
-                            ? null
-                            : exception.Message,
-                },
+                ProblemDetails = CreateProblemDetails(exception, statusCode, title),
             }
         );
+    }
+
+    private static ProblemDetails CreateProblemDetails(
+        Exception exception,
+        int statusCode,
+        string title
+    )
+    {
+        // Same body shape as automatic [ApiController] validation errors: { "errors": {...} }.
+        // Clients handle every 400 the same way.
+        if (exception is ValidationException validationException)
+        {
+            return new HttpValidationProblemDetails(
+                validationException.Errors.ToDictionary(e => e.Key, e => e.Value)
+            )
+            {
+                Status = statusCode,
+                Title = title,
+            };
+        }
+
+        return new ProblemDetails
+        {
+            Status = statusCode,
+            Title = title,
+            // Never leak internal exception messages or stack traces for 500s.
+            Detail = statusCode == StatusCodes.Status500InternalServerError ? null : exception.Message,
+        };
     }
 }

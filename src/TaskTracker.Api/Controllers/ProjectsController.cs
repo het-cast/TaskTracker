@@ -9,6 +9,8 @@ namespace TaskTracker.Api.Controllers;
 // Explicit lowercase route instead of "api/[controller]": URLs stay lowercase
 // and don't change if someone renames the class.
 [Route("api/projects")]
+// Every action needs a token (global fallback policy). Another user's project → 404, not 403.
+[ProducesResponseType(StatusCodes.Status401Unauthorized)]
 public sealed class ProjectsController : ControllerBase // ControllerBase, not Controller (no view support)
 {
     private readonly IProjectService _projectService;

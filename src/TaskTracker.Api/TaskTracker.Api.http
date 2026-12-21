@@ -1,57 +1,142 @@
 @baseUrl = https://localhost:7201
 
-# Chained variables: run the named request first, then anything that uses its id.
-# Tag names must be unique, so re-running "Create tag" gives 409 the second time (by design).
+# ─── How to run ──────────────────────────────────────────────────────────────
+# Send requests top to bottom. Later requests reuse values from earlier NAMED requests.
+# Access tokens live 15 minutes: if requests start returning 401, re-send the three logins.
+# Admin credentials come from src/TaskTracker.Api/.env (git-ignored; see .env.example),
+# matching the user-secrets the API seeds the dev admin from.
+
+@aliceToken = {{loginAlice.response.body.$.accessToken}}
+@aliceRefresh = {{loginAlice.response.body.$.refreshToken}}
+@aliceRotatedRefresh = {{refreshAlice.response.body.$.refreshToken}}
+@bobToken = {{loginBob.response.body.$.accessToken}}
+@bobRefresh = {{loginBob.response.body.$.refreshToken}}
+@adminToken = {{loginAdmin.response.body.$.accessToken}}
+
 @projectId = {{createProject.response.body.$.id}}
 @taskId = {{createTask.response.body.$.id}}
 @bugTagId = {{createTagBug.response.body.$.id}}
 @uiTagId = {{createTagUi.response.body.$.id}}
 
 ###############################################################################
-# PROJECTS
+# AUTH
+###############################################################################
+
+### Register Alice → 201 (409 when re-running the file: fine, login still works)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{ "email": "alice@example.com", "password": "alice-correct-horse-battery" }
+
+### Register Bob → 201 (409 on re-runs)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{ "email": "bob@example.com", "password": "bob-correct-horse-battery" }
+
+### Password too short (policy: 12+ chars) → 400 errors.Password
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{ "email": "weak@example.com", "password": "Passw0rd!" }
+
+### Duplicate email → 409
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{ "email": "alice@example.com", "password": "another-long-password" }
+
+### Login Alice → 200 accessToken + refreshToken
+# @name loginAlice
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "alice@example.com", "password": "alice-correct-horse-battery" }
+
+### Login Bob
+# @name loginBob
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "bob@example.com", "password": "bob-correct-horse-battery" }
+
+### Login Admin (seeded in Development from user-secrets)
+# @name loginAdmin
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "{{$dotenv ADMIN_EMAIL}}", "password": "{{$dotenv ADMIN_PASSWORD}}" }
+
+### Wrong password → 401 "Invalid email or password." (same message as unknown email)
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "alice@example.com", "password": "definitely-not-it" }
+
+### Who am I → 200 roles ["User"]  (paste the token into jwt.io to SEE the claims: it's not encrypted)
+GET {{baseUrl}}/api/auth/me
+Authorization: Bearer {{aliceToken}}
+
+### No token → 401 ProblemDetails (secure by default: fallback policy)
+GET {{baseUrl}}/api/projects
+
+### Tampered/garbage token → 401
+GET {{baseUrl}}/api/projects
+Authorization: Bearer not-a-real-token
+
+###############################################################################
+# PROJECTS (as Alice)
 ###############################################################################
 
 ### Create project
 # @name createProject
 POST {{baseUrl}}/api/projects
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 { "name": "Website Revamp", "description": "Q1 redesign" }
 
-### Get all projects (taskCount comes from a SQL COUNT subquery)
+### Get all projects (only Alice's; taskCount comes from a SQL COUNT subquery)
 GET {{baseUrl}}/api/projects
+Authorization: Bearer {{aliceToken}}
 
 ### Get project by id
 GET {{baseUrl}}/api/projects/{{projectId}}
+Authorization: Bearer {{aliceToken}}
 
 ### Update project
 PUT {{baseUrl}}/api/projects/{{projectId}}
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 { "name": "Website Revamp v2", "description": null }
 
 ### Validation error → 400
 POST {{baseUrl}}/api/projects
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 { "name": "" }
 
 ### Description over 500 chars → 400 (regression: used to pass validation and fail in the DB with a 500)
 POST {{baseUrl}}/api/projects
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 { "name": "Too long", "description": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }
 
 ### Not found → 404 ProblemDetails
 GET {{baseUrl}}/api/projects/00000000-0000-0000-0000-000000000001
+Authorization: Bearer {{aliceToken}}
 
 ###############################################################################
-# TAGS
+# TAGS (any user creates; only Admin deletes)
 ###############################################################################
 
 ### Create tag "bug"
 # @name createTagBug
 POST {{baseUrl}}/api/tags
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 { "name": "bug" }
@@ -59,29 +144,38 @@ Content-Type: application/json
 ### Create tag "ui"
 # @name createTagUi
 POST {{baseUrl}}/api/tags
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 { "name": "ui" }
 
 ### Duplicate tag → 409 Conflict
 POST {{baseUrl}}/api/tags
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 { "name": "bug" }
 
 ### Get all tags (ordered by name)
 GET {{baseUrl}}/api/tags
+Authorization: Bearer {{aliceToken}}
 
 ### Get tag by id
 GET {{baseUrl}}/api/tags/{{bugTagId}}
+Authorization: Bearer {{aliceToken}}
+
+### Alice (role User) deletes a tag → 403 Forbidden (authenticated, but not allowed)
+DELETE {{baseUrl}}/api/tags/{{bugTagId}}
+Authorization: Bearer {{aliceToken}}
 
 ###############################################################################
-# TASKS
+# TASKS (as Alice)
 ###############################################################################
 
 ### Create task (due date with +05:30 → comes back as 12:30Z)
 # @name createTask
 POST {{baseUrl}}/api/projects/{{projectId}}/tasks
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 {
@@ -92,42 +186,51 @@ Content-Type: application/json
 
 ### Create a second task (no due date → sorts last)
 POST {{baseUrl}}/api/projects/{{projectId}}/tasks
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 { "title": "Write release notes" }
 
 ### Create task in missing project → 404
 POST {{baseUrl}}/api/projects/00000000-0000-0000-0000-000000000001/tasks
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 { "title": "Orphan task" }
 
 ### Assign tags (full replacement; [] removes all)
 PUT {{baseUrl}}/api/tasks/{{taskId}}/tags
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 { "tagIds": ["{{bugTagId}}", "{{uiTagId}}"] }
 
 ### Assign a tag that doesn't exist → 404
 PUT {{baseUrl}}/api/tasks/{{taskId}}/tags
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 { "tagIds": ["00000000-0000-0000-0000-000000000001"] }
 
 ### Get task by id (tags ordered by name)
 GET {{baseUrl}}/api/tasks/{{taskId}}
+Authorization: Bearer {{aliceToken}}
 
-### Paged list (watch the terminal: COUNT query + LEFT JOIN query)
+### Paged list (terminal: COUNT query + LIMIT/OFFSET subquery + LEFT JOIN + INNER JOIN projects for the owner)
 GET {{baseUrl}}/api/projects/{{projectId}}/tasks?page=1&pageSize=1
+Authorization: Bearer {{aliceToken}}
 
-### Filter by status + search (case-insensitive)
+### Filter by status + search (case-insensitive) → 0 until the update below
 GET {{baseUrl}}/api/projects/{{projectId}}/tasks?status=InProgress&search=LOGIN
+Authorization: Bearer {{aliceToken}}
 
 ### pageSize over the cap → 400
 GET {{baseUrl}}/api/projects/{{projectId}}/tasks?pageSize=500
+Authorization: Bearer {{aliceToken}}
 
 ### Update task (status → InProgress)
 PUT {{baseUrl}}/api/tasks/{{taskId}}
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 {
@@ -137,28 +240,99 @@ Content-Type: application/json
   "status": "InProgress"
 }
 
-### Invalid status → 400 (regression: must not expose internal type names)
+### Invalid status → 400; errors["$.status"] = ["The input was not valid."] (no .NET type names)
 PUT {{baseUrl}}/api/tasks/{{taskId}}
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 { "title": "Fix login button", "status": "Blocked" }
-# Expect errors["$.status"] = ["The input was not valid."], with no .NET type names in the message.
 
 ### Project now shows taskCount = 2
 GET {{baseUrl}}/api/projects/{{projectId}}
+Authorization: Bearer {{aliceToken}}
 
 ###############################################################################
-# CLEANUP (run last)
+# OWNERSHIP (Bob vs Alice's data): 404, never 403, so ids can't be probed
 ###############################################################################
 
-### Delete task
-DELETE {{baseUrl}}/api/tasks/{{taskId}}
+### Bob reads Alice's project → 404
+GET {{baseUrl}}/api/projects/{{projectId}}
+Authorization: Bearer {{bobToken}}
 
-### Delete tag "bug"
-DELETE {{baseUrl}}/api/tags/{{bugTagId}}
+### Bob's project list → [] (Alice's project not included)
+GET {{baseUrl}}/api/projects
+Authorization: Bearer {{bobToken}}
 
-### Delete tag "ui" (both tags must go, or the next run's "Create tag" requests return 409)
-DELETE {{baseUrl}}/api/tags/{{uiTagId}}
+### Bob adds a task to Alice's project → 404
+POST {{baseUrl}}/api/projects/{{projectId}}/tasks
+Authorization: Bearer {{bobToken}}
+Content-Type: application/json
 
-### Delete project (cascades to its remaining tasks)
+{ "title": "Sneaky task" }
+
+### Bob reads Alice's task → 404
+GET {{baseUrl}}/api/tasks/{{taskId}}
+Authorization: Bearer {{bobToken}}
+
+### Bob deletes Alice's project → 404 (and it is NOT deleted)
 DELETE {{baseUrl}}/api/projects/{{projectId}}
+Authorization: Bearer {{bobToken}}
+
+###############################################################################
+# CLEANUP
+###############################################################################
+
+### Delete task (Alice)
+DELETE {{baseUrl}}/api/tasks/{{taskId}}
+Authorization: Bearer {{aliceToken}}
+
+### Delete tag "bug" (Admin → 204)
+DELETE {{baseUrl}}/api/tags/{{bugTagId}}
+Authorization: Bearer {{adminToken}}
+
+### Delete tag "ui" (Admin; both tags must go, or the next run's "Create tag" requests return 409)
+DELETE {{baseUrl}}/api/tags/{{uiTagId}}
+Authorization: Bearer {{adminToken}}
+
+### Delete project (Alice; cascades to its remaining tasks)
+DELETE {{baseUrl}}/api/projects/{{projectId}}
+Authorization: Bearer {{aliceToken}}
+
+###############################################################################
+# SESSIONS: refresh rotation, reuse detection, logout (run last)
+###############################################################################
+
+### Refresh → 200 with a NEW access + refresh token; the old refresh token is now revoked
+# @name refreshAlice
+POST {{baseUrl}}/api/auth/refresh
+Content-Type: application/json
+
+{ "refreshToken": "{{aliceRefresh}}" }
+
+### Reuse the OLD refresh token → 401, and reuse detection revokes ALL of Alice's sessions
+POST {{baseUrl}}/api/auth/refresh
+Content-Type: application/json
+
+{ "refreshToken": "{{aliceRefresh}}" }
+
+### The NEW refresh token is dead too → 401 (the attacker AND the victim are logged out)
+POST {{baseUrl}}/api/auth/refresh
+Content-Type: application/json
+
+{ "refreshToken": "{{aliceRotatedRefresh}}" }
+
+### ...but Alice's ACCESS token still works → 200 (a JWT can't be revoked; it dies at exp, ≤ 15 min)
+GET {{baseUrl}}/api/auth/me
+Authorization: Bearer {{aliceToken}}
+
+### Logout Bob → 204
+POST {{baseUrl}}/api/auth/logout
+Content-Type: application/json
+
+{ "refreshToken": "{{bobRefresh}}" }
+
+### Refresh with Bob's logged-out token → 401
+POST {{baseUrl}}/api/auth/refresh
+Content-Type: application/json
+
+{ "refreshToken": "{{bobRefresh}}" }

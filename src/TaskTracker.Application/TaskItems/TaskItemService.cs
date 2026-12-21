@@ -11,10 +11,24 @@ namespace TaskTracker.Application.TaskItems;
 internal sealed class TaskItemService : ITaskItemService
 {
     private readonly IApplicationDbContext _dbContext;
+    private readonly ICurrentUserService _currentUser;
 
-    public TaskItemService(IApplicationDbContext dbContext)
+    public TaskItemService(IApplicationDbContext dbContext, ICurrentUserService currentUser)
     {
         _dbContext = dbContext;
+        _currentUser = currentUser;
+    }
+
+    // A task belongs to whoever owns its project. t.Project.OwnerId in a query is translated
+    // to an INNER JOIN on projects (it is NOT lazy loading: nothing is loaded into memory).
+    // Every method below starts from this, so other users' tasks are always "not found".
+    private IQueryable<TaskItem> OwnedTasks
+    {
+        get
+        {
+            Guid userId = _currentUser.UserId;
+            return _dbContext.TaskItems.Where(t => t.Project.OwnerId == userId);
+        }
     }
 
     public async Task<PagedResponse<TaskItemResponse>> GetByProjectAsync(
@@ -27,7 +41,7 @@ internal sealed class TaskItemService : ITaskItemService
         await EnsureProjectExistsAsync(projectId, cancellationToken);
 
         // Build the query step by step; nothing hits the DB until ToPagedResponseAsync.
-        IQueryable<TaskItem> tasks = _dbContext.TaskItems.Where(t => t.ProjectId == projectId);
+        IQueryable<TaskItem> tasks = OwnedTasks.Where(t => t.ProjectId == projectId);
 
         // Pattern match unwraps the nullable into a plain local → clean SQL parameter.
         if (query.Status is TaskItemStatus status)
@@ -53,8 +67,8 @@ internal sealed class TaskItemService : ITaskItemService
 
     public async Task<TaskItemResponse> GetByIdAsync(Guid id, CancellationToken cancellationToken)
     {
-        TaskItemResponse? task = await _dbContext
-            .TaskItems.Where(t => t.Id == id)
+        TaskItemResponse? task = await OwnedTasks
+            .Where(t => t.Id == id)
             .Select(TaskItemMappings.ToResponse)
             .FirstOrDefaultAsync(cancellationToken);
 
@@ -93,7 +107,7 @@ internal sealed class TaskItemService : ITaskItemService
     )
     {
         TaskItem task =
-            await _dbContext.TaskItems.FirstOrDefaultAsync(t => t.Id == id, cancellationToken)
+            await OwnedTasks.FirstOrDefaultAsync(t => t.Id == id, cancellationToken)
             ?? throw new NotFoundException(nameof(TaskItem), id);
 
         // PUT = full replacement: an omitted DueDate/Description becomes null.
@@ -114,8 +128,8 @@ internal sealed class TaskItemService : ITaskItemService
         // Include IS right here: we modify the Tags collection, so EF must know
         // the current links to work out which join rows to insert/delete.
         TaskItem task =
-            await _dbContext
-                .TaskItems.Include(t => t.Tags)
+            await OwnedTasks
+                .Include(t => t.Tags)
                 .FirstOrDefaultAsync(t => t.Id == id, cancellationToken)
             ?? throw new NotFoundException(nameof(TaskItem), id);
 
@@ -154,8 +168,8 @@ internal sealed class TaskItemService : ITaskItemService
     public async Task DeleteAsync(Guid id, CancellationToken cancellationToken)
     {
         // Join rows in task_item_tags go with it via ON DELETE CASCADE.
-        int deletedCount = await _dbContext
-            .TaskItems.Where(t => t.Id == id)
+        int deletedCount = await OwnedTasks
+            .Where(t => t.Id == id)
             .ExecuteDeleteAsync(cancellationToken);
 
         if (deletedCount == 0)
@@ -167,7 +181,13 @@ internal sealed class TaskItemService : ITaskItemService
     private async Task EnsureProjectExistsAsync(Guid projectId, CancellationToken cancellationToken)
     {
         // AnyAsync → SELECT EXISTS(...): stops at the first match, loads nothing.
-        bool exists = await _dbContext.Projects.AnyAsync(p => p.Id == projectId, cancellationToken);
+        // Includes the owner check: someone else's project is "not found" (404, not 403),
+        // so you can't even probe which project ids exist.
+        Guid userId = _currentUser.UserId;
+        bool exists = await _dbContext.Projects.AnyAsync(
+            p => p.Id == projectId && p.OwnerId == userId,
+            cancellationToken
+        );
         if (!exists)
         {
             throw new NotFoundException(nameof(Project), projectId);

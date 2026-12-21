@@ -9,6 +9,8 @@ namespace TaskTracker.Api.Controllers;
 // everything else is addressed by the task's own id: /api/tasks/{id}.
 [ApiController]
 [Route("api")]
+// Every action needs a token (global fallback policy). Tasks in another user's project → 404.
+[ProducesResponseType(StatusCodes.Status401Unauthorized)]
 public sealed class TaskItemsController : ControllerBase
 {
     private readonly ITaskItemService _taskItemService;
