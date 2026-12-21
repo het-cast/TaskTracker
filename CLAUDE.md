@@ -52,7 +52,7 @@ If anything here conflicts with a request, ask Het before acting.
 ### Domain (Option A — project tracker)
 - `Project` 1 ──< many `TaskItem` (one-to-many, cascade delete)
 - `TaskItem` >──< `Tag` (many-to-many via join table `task_item_tags`)
-- Users / ownership arrive in Phase 5 (auth).
+- Users (ASP.NET Core Identity, `ApplicationUser` in Infrastructure) 1 ──< many `Project` via `projects.owner_id` (FK, no navigation; cascade). Tags are global/shared.
 
 ---
 
@@ -65,10 +65,10 @@ If anything here conflicts with a request, ask Het before acting.
 | 2 | Projects CRUD vertical slice: DTOs, `IApplicationDbContext`, `ProjectService`, `ProjectsController`, `GlobalExceptionHandler` + ProblemDetails, `.http` tests | ✅ Done and tested |
 | 3 | TaskItems + Tags CRUD, assign tags (many-to-many), filtering, pagination (`PagedResponse<T>`), Include vs projection, N+1, reading generated SQL joins | ✅ Done and tested (spec kept in §9; notes in `docs/learning-log.md`) |
 | 4 | Global error handling | ✅ Already done in Phase 2 (extend with 409 in Phase 3) |
-| 5 | AuthN/AuthZ: ASP.NET Core Identity vs custom JWT (decide with Het), register/login, roles & policies, resource-based authz (projects owned by users → `OwnerId` migration on existing data) | ⏳ **Next — not started** |
-| 6 | Rebuild the same API as **minimal APIs**; compare with controllers and when to use which | Planned |
+| 5 | AuthN/AuthZ: ASP.NET Core Identity vs custom JWT (decide with Het), register/login, roles & policies, resource-based authz (projects owned by users → `OwnerId` migration on existing data) | ✅ Done and tested — Identity + custom JWT, refresh-token rotation with reuse detection, `AdminOnly` policy, owner query filters, expand/backfill/contract migrations (notes in `docs/learning-log.md`) |
+| 6 | Rebuild the same API as **minimal APIs**; compare with controllers and when to use which | ⏳ **Next — not started** |
 | 7 | Angular frontend from scratch | Planned |
-| Later / backlog | Map Postgres unique-violation (`23505`) `DbUpdateException` → `ConflictException` in Infrastructure; API reference UI (Scalar); `tests/` projects (unit + integration); consider `SaveChangesInterceptor` for audit and `TimeProvider` for testable time | Backlog |
+| Later / backlog | Map Postgres unique-violation (`23505`) `DbUpdateException` → `ConflictException` in Infrastructure; API reference UI (Scalar); `tests/` projects (unit + integration); consider `SaveChangesInterceptor` for audit; per-IP **rate limiting** on `/api/auth/*`; scheduled cleanup of expired/revoked `refresh_tokens`; constant-time login for unknown emails (timing enumeration); make IDE0008 (`var`) an actual build warning in `.editorconfig` (currently `:silent`, so the no-`var` rule isn't enforced) | Backlog |
 
 ---
 
@@ -92,23 +92,29 @@ TaskTracker/
     │   └── Enums/                  # TaskItemStatus
     ├── TaskTracker.Application/    # references Domain (+ Microsoft.EntityFrameworkCore package)
     │   ├── Common/
-    │   │   ├── Interfaces/         # IApplicationDbContext (cross-cutting interfaces only)
-    │   │   ├── Exceptions/         # NotFoundException (ConflictException in Phase 3)
+    │   │   ├── Interfaces/         # IApplicationDbContext, ICurrentUserService (cross-cutting interfaces only)
+    │   │   ├── Security/           # Roles constants
+    │   │   ├── Exceptions/         # NotFound (404), Conflict (409), Unauthorized (401), Validation (400 + errors)
     │   │   ├── Models/             # PagedResponse<T> (Phase 3)
     │   │   └── Extensions/         # QueryableExtensions (Phase 3)
+    │   ├── Auth/                   # auth DTOs + IAuthService (implemented in Infrastructure)
     │   ├── Projects/               # feature folder: DTOs, mappings, IProjectService, ProjectService
+    │   ├── Tags/  TaskItems/       # feature folders (Phase 3)
     │   └── DependencyInjection.cs  # AddApplication()
     ├── TaskTracker.Infrastructure/ # references Application
+    │   ├── Identity/               # ApplicationUser, AuthService, JwtTokenGenerator, JwtOptions, RefreshToken, CurrentUserService, DevelopmentSeeder
     │   ├── Persistence/
     │   │   ├── AppDbContext.cs
     │   │   ├── Configurations/     # IEntityTypeConfiguration<T> per entity
     │   │   └── Migrations/
     │   └── DependencyInjection.cs  # AddInfrastructure(IConfiguration)
     └── TaskTracker.Api/            # references Application + Infrastructure (composition root only)
-        ├── Controllers/
+        ├── Authorization/          # Policies constants (AdminOnly)
+        ├── Controllers/            # Auth, Projects, Tags, TaskItems
         ├── ExceptionHandling/      # GlobalExceptionHandler
         ├── Properties/launchSettings.json   # https://localhost:7201, http://localhost:5029
         ├── TaskTracker.Api.http    # REST Client requests (living API docs)
+        ├── .env.example            # copy to .env (git-ignored): admin creds for the .http file
         └── Program.cs
 ```
 Future: `tests/` folder for test projects (`TaskTracker.Application.UnitTests`, `TaskTracker.Api.IntegrationTests`, …).
@@ -121,6 +127,8 @@ Future: `tests/` folder for test projects (`TaskTracker.Application.UnitTests`, 
 - **Domain** has **zero** package/project references. No EF attributes (`[Key]`, `[MaxLength]`…) on entities — all mapping is Fluent API in Infrastructure.
 - **Application** defines interfaces it needs (`IApplicationDbContext`, later `ICurrentUserService`, etc.); **Infrastructure** implements them.
 - **Api** references Infrastructure **only** so `Program.cs` can call `AddInfrastructure()` (composition root). Controllers talk only to Application services. **Never inject `AppDbContext` into controllers.**
+- **Auth:** Identity (`AddIdentityCore`, not `AddIdentity`) + our own JWT. All JWT/Identity code lives in Infrastructure (`Identity/`); Application only sees `IAuthService` and `ICurrentUserService`. Domain refers to users by id only (`OwnerId`), never `ApplicationUser`.
+- **Authorization:** global **fallback policy = authenticated user** (secure by default; opt out with `[AllowAnonymous]`). Role rules via **named policies** (`Policies.AdminOnly`), not `[Authorize(Roles = "...")]`. **Ownership = query filters:** services start every query from `OwnedProjects` / `OwnedTasks` (filter on `OwnerId == _currentUser.UserId`) → another user's data is **404, never 403**. Never query `_dbContext.Projects` / `TaskItems` directly in those services. The owner always comes from the token, never from a request body.
 - **Data access decision:** Application uses **`IApplicationDbContext`** (exposes `DbSet<T>` + `SaveChangesAsync`). **No repository / unit-of-work wrappers** (DbContext already is both, and wrappers hide `IQueryable`). Accepted trade-off: Application references the `Microsoft.EntityFrameworkCore` package.
 - **No MediatR, no AutoMapper** (both moved to commercial licences in 2025). Use plain application services and manual mapping.
 - **Folder organisation:** **feature folders** inside Application (`Projects/`, `TaskItems/`, `Tags/`). Cross-cutting things go in `Common/`. Don't create type-based folders like a global `Interfaces/` or `Dtos/` for feature code.
@@ -195,7 +203,9 @@ Future: `tests/` folder for test projects (`TaskTracker.Application.UnitTests`, 
 
 ### Configuration & secrets
 - **No secrets in `appsettings*.json`** (committed).
-- Local: **User Secrets** on the Api project — key `ConnectionStrings:Default` (already set; Npgsql connection string to the `TaskTracker` database).
+- Local: **User Secrets** on the Api project — `ConnectionStrings:Default` (Npgsql connection string to the `TaskTracker` database), `Jwt:SigningKey` (≥ 32 chars, random), `Seed:AdminEmail` + `Seed:AdminPassword` (Development-only admin seeded at startup by `DevelopmentSeeder`). All already set.
+- `appsettings.json` holds only non-secret JWT settings (`Jwt:Issuer`, `Audience`, lifetimes 15 min / 7 days). `JwtOptions` uses `ValidateOnStart` → app refuses to start without a valid signing key.
+- REST Client reads admin creds from `src/TaskTracker.Api/.env` (git-ignored) via `{{$dotenv ADMIN_EMAIL}}`; must match the seed user-secrets.
 - Production: environment variables (`ConnectionStrings__Default`) or Azure Key Vault. No code changes between environments.
 - `AddInfrastructure` throws a clear `InvalidOperationException` at startup if the connection string is missing (fail fast).
 - `appsettings.Development.json` logs SQL via `"Microsoft.EntityFrameworkCore.Database.Command": "Information"` (Phase 3).
@@ -212,7 +222,8 @@ Future: `tests/` folder for test projects (`TaskTracker.Application.UnitTests`, 
 - **Always pin to major version 10** — many packages already have 11.x versions that target **net11.0 only** and will fail restore. Find the latest 10.x with:
   `dotnet package search <PackageId> --exact-match`
   then `dotnet add <project> package <PackageId> --version <10.0.x>`.
-- Current packages: `Microsoft.AspNetCore.OpenApi` (Api), `Microsoft.EntityFrameworkCore.Design` (Api, `PrivateAssets=all`), `Npgsql.EntityFrameworkCore.PostgreSQL` + `EFCore.NamingConventions` 10.0.1 (Infrastructure), `Microsoft.EntityFrameworkCore` (Application).
+- Current packages: `Microsoft.AspNetCore.OpenApi` (Api), `Microsoft.EntityFrameworkCore.Design` (Api, `PrivateAssets=all`), `Npgsql.EntityFrameworkCore.PostgreSQL` + `EFCore.NamingConventions` 10.0.1 (Infrastructure), `Microsoft.EntityFrameworkCore` (Application), `Microsoft.AspNetCore.Identity.EntityFrameworkCore` + `Microsoft.AspNetCore.Authentication.JwtBearer` 10.0.16 (Infrastructure, which also has `FrameworkReference Microsoft.AspNetCore.App`).
+- **Transitive pinning is ON** (`CentralPackageTransitivePinningEnabled`): a `PackageVersion` also pins that package when it arrives indirectly. Used to fix NU1903 (`Microsoft.Bcl.Cryptography` 10.0.2 → pinned 10.0.16, pulled in by JwtBearer → IdentityModel). Remove the pin once upstream depends on a patched version. Never `NoWarn` a vulnerability warning.
 - **Ask Het before adding any new package**, and explain why it's needed.
 
 ### Migrations
@@ -228,7 +239,9 @@ Future: `tests/` folder for test projects (`TaskTracker.Application.UnitTests`, 
 - Always **read the generated migration** with Het before applying. Commit entity + migration + snapshot together.
 - **Never edit the model snapshot by hand. Never delete migration files manually** — use `dotnet ef migrations remove` (after `database update <PreviousMigration>` if applied). Already-applied/shared migrations are reverted with a **new** migration.
 - Production: idempotent SQL script (`dotnet ef migrations script --idempotent`) or migration bundle in CI/CD — never `database update` from a laptop or `Database.Migrate()` at startup.
-- Existing migration: `InitialCreate` (tables: `projects`, `task_items`, `tags`, `task_item_tags`, `__EFMigrationsHistory`).
+- Existing migrations: `InitialCreate` (tables: `projects`, `task_items`, `tags`, `task_item_tags`, `__EFMigrationsHistory`); `AddIdentityAndProjectOwner` (Identity tables `users`, `roles`, `user_roles`, `user_claims`, `user_logins`, `user_tokens`, `role_claims`; `refresh_tokens`; seeded roles `Admin`/`User`; nullable `projects.owner_id` = expand); `MakeProjectOwnerRequired` (hand-edited: backfill orphan projects to the oldest Admin, `RAISE EXCEPTION` if none, then `NOT NULL` with **no default** = backfill + contract).
+- Identity's tables/indexes are named **explicitly** by `IdentityDbContext`, so the snake_case convention doesn't touch them; we rename them in `ApplicationUserConfiguration`, `RoleConfiguration`, `IdentityJoinTablesConfiguration` (after `base.OnModelCreating`).
+- Making a column required: EF scaffolds `defaultValue: Guid.Empty`/`0` and an `UPDATE … = default` — **always replace that with a real backfill**.
 
 ### Running & testing
 - Run: `dotnet watch --project src/TaskTracker.Api --launch-profile https` (or `dotnet run …`). URLs: `https://localhost:7201`, `http://localhost:5029`.

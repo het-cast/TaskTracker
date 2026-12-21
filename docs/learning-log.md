@@ -102,3 +102,116 @@ enums as strings, SQL logging in Development.
 13. `ILIKE` + a `pg_trgm` GIN index (or full-text search with `tsvector` for word search). A leading-`%` `LIKE` can't use a B-tree index.
 14. An empty 200 hides client bugs (wrong id). The resource in the path doesn't exist → 404.
 </details>
+
+---
+
+## Phase 5 — Authentication & authorization (Identity + custom JWT)
+
+**Built:** register/login/refresh/logout/me; ASP.NET Core Identity for users, PBKDF2 password hashing and lockout;
+our own JWT access tokens (HS256, 15 min) + DB-stored, hashed, rotating refresh tokens (7 days) with reuse detection;
+`Admin`/`User` roles seeded by migration; `AdminOnly` policy on tag delete; secure-by-default fallback policy;
+project ownership with owner query filters (other users' data → 404); expand → backfill → contract migrations.
+**Verified:** 2026-12-21 — 82/82 automated checks, run twice (auth, JWT claims, tampered/forged tokens, lockout,
+ownership isolation on every endpoint, rotation, reuse detection, logout, concurrent-refresh race); DB checked for
+hashed-only refresh tokens, lockout state, backfilled owners, `NOT NULL` with no default.
+
+### Revision notes
+
+**1. AuthN vs AuthZ**
+- Authentication = who are you → **401**. Authorization = may you do this → **403**.
+- Pipeline order: `UseAuthentication()` (builds `HttpContext.User` from the JWT) → `UseAuthorization()`.
+- Return **404, not 403**, for another user's resource (don't confirm it exists). 403 for shared resources whose
+  existence isn't secret (tag delete by non-admin).
+
+**2. JWT**
+- `header.payload.signature`, base64url. **Signed, not encrypted** — never put secrets in claims.
+- Stateless: validated by signature + `iss`/`aud`/`exp`, no DB hit. Weakness: **can't be revoked** before `exp`.
+- Our claims: `sub` (user id), `email`, `jti`, `role`. `MapInboundClaims = false` keeps short names.
+- Validation must pin: issuer, audience, signing key, lifetime, **allowed algorithms** (`ValidAlgorithms`).
+- `ClockSkew` default is **5 minutes** — set it small (30 s) or a 15-min token lives 20.
+- HS256 = one shared secret (fine when one service issues + validates). RS256 = private key signs, public key
+  verifies (when other services validate). Key ≥ 256 bits, from secrets storage, validated at startup.
+- `JsonWebTokenHandler` (modern) over `JwtSecurityTokenHandler` (legacy).
+
+**3. Refresh tokens**
+- Short access token + long refresh token stored **server-side** (revocable).
+- Store only a **hash** (SHA-256 is fine: 512 random bits can't be brute-forced; passwords need slow hashes).
+- **Rotation:** every refresh revokes the old token and issues a new one.
+- **Reuse detection:** a revoked token presented again = stolen copy → revoke all the user's sessions.
+- Atomic revoke (`UPDATE … WHERE revoked_at IS NULL`, check affected rows) so two concurrent refreshes can't both win.
+- Logout revokes the refresh token; the access token still works until `exp` (accepted trade-off).
+
+**4. Passwords & Identity**
+- Hash (one-way, salted, slow): Identity uses PBKDF2-HMAC-SHA512, 100k iterations, versioned (`AQAA…` prefix = v3).
+- NIST 800-63B: **length** (12+) over composition rules.
+- `CheckPasswordSignInAsync(lockoutOnFailure: true)` enforces lockout; `UserManager.CheckPasswordAsync` doesn't.
+- Same error for unknown email / wrong password / locked (no account enumeration).
+- `AddIdentityCore` for APIs; `AddIdentity` also adds cookie auth as the default scheme.
+- Identity tables are named explicitly → naming conventions don't apply → rename them yourself.
+
+**5. Authorization styles**
+- Roles (labels in the token) → named **policies** (rules in one place) → **fallback policy** (secure by default).
+- **Resource-based** (ownership): we filter in the query (`OwnedProjects`); alternatives: load + `IAuthorizationService`
+  with an `AuthorizationHandler<TRequirement, TResource>`, or EF global query filters (implicit, easy to bypass by accident).
+- **IDOR / BOLA** = #1 OWASP API risk: checking "logged in" but not "owns this record".
+- Never take the owner from the request body (over-posting); take it from the token.
+- Role changes apply at next token issue (≤ 15 min). Instant effect needs security-stamp checks or short tokens.
+
+**6. Expand → backfill → contract**
+- Add nullable column → fill existing rows → enforce `NOT NULL`. On live systems: separate deployments.
+- EF scaffolds `defaultValue: Guid.Empty` + `UPDATE … SET col = default` when making a column required → replace
+  with a real backfill and **no default**.
+- Guard with `RAISE EXCEPTION`: a migration runs in a transaction, so a failed guard changes nothing.
+
+**7. Supply chain**
+- NU1903 = known-vulnerable package, often **transitive**. Diagnose with `dotnet nuget why <project> <package>`.
+- Fix with CPM **transitive pinning** to a patched version; never `NoWarn`. Remove the pin once upstream is patched.
+
+**8. Config**
+- Options pattern + `ValidateDataAnnotations().ValidateOnStart()` = fail fast on bad/missing config.
+- Secrets: user-secrets locally, env vars / Key Vault in prod. `TimeProvider` for testable time.
+
+### Interview questions
+
+1. 401 vs 403? When would you return 404 instead of 403?
+2. Walk through a request with a JWT: which middleware does what, in which order?
+3. Is a JWT encrypted? What stops someone changing `role` to `Admin`?
+4. How do you "log out" a JWT? Why short access tokens + refresh tokens?
+5. Explain refresh-token rotation and reuse detection. What attack does it mitigate?
+6. Why store refresh tokens hashed? Why is SHA-256 OK for them but not for passwords?
+7. Two requests refresh with the same token at the same moment. What goes wrong naively, and how did we prevent it?
+8. Why `AddIdentityCore` and not `AddIdentity` in a JWT API?
+9. What is IDOR/BOLA? Show how our code prevents it.
+10. Roles vs policies vs claims vs resource-based authorization — when do you use each?
+11. What does `ClockSkew` do, and why change the default?
+12. HS256 vs RS256 — when would you switch?
+13. How do you add a required column to a large table with existing data and no downtime?
+14. A build fails with NU1903 for a package you never referenced. What do you do?
+15. How would you protect `/login` against credential stuffing? (Lockout is only half the answer.)
+
+<details><summary>Short answers</summary>
+
+1. 401 = not authenticated; 403 = authenticated but not allowed. 404 for someone else's private resource, so you
+   don't confirm it exists.
+2. `UseAuthentication` → JwtBearer validates signature/iss/aud/exp/alg, builds `HttpContext.User` → `UseAuthorization`
+   evaluates the endpoint's policies (or the fallback policy) → controller; services read the user via `ICurrentUserService`.
+3. No, it's signed (JWS). Changing the payload invalidates the signature; validation fails → 401.
+4. You can't revoke the access token; you revoke the refresh token and keep access tokens short (15 min).
+5. Each refresh issues a new token and revokes the old; presenting a revoked token means a copy exists → revoke the
+   whole family. Mitigates stolen/leaked refresh tokens.
+6. A DB leak must not hand out live sessions. Refresh tokens are 512 random bits (unguessable), so a fast hash is
+   enough; passwords are low-entropy and need slow, salted hashing.
+7. Both read "active", both issue new pairs. We revoke with `UPDATE … WHERE revoked_at IS NULL` and only continue
+   if exactly one row changed — the database decides the winner.
+8. `AddIdentity` registers cookie authentication and makes it the default scheme, which conflicts with JWT.
+9. Accessing objects by id without checking ownership. Every query starts from `OwnedProjects`/`OwnedTasks`
+   (`WHERE owner_id = @userId`), so other users' rows don't exist (404).
+10. Roles for coarse groups; policies to name rules (can combine roles/claims/requirements); claims for attributes;
+    resource-based when the decision depends on the specific record (ownership).
+11. Tolerance for clock drift when checking `exp`/`nbf`. Default 5 min would extend a 15-min token to 20.
+12. When services other than the issuer validate tokens: they get the public key only, the private key never leaves.
+13. Expand (nullable) → deploy code writing it → backfill in batches → contract (`NOT NULL`).
+14. `dotnet nuget why` to find the path, pin a patched version centrally (transitive pinning), document why and
+    when to remove; never suppress.
+15. Per-IP / per-client rate limiting (`AddRateLimiter`), breached-password checks, MFA, monitoring — plus lockout.
+</details>
