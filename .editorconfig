@@ -90,10 +90,12 @@ dotnet_remove_unnecessary_suppression_exclusions = none
 #### C# Coding Conventions ####
 [*.cs]
 
-# var preferences
-csharp_style_var_elsewhere = false:silent
-csharp_style_var_for_built_in_types = false:silent
-csharp_style_var_when_type_is_apparent = false:silent
+# var preferences: explicit types everywhere (CLAUDE.md §7). ":warning" + the IDE0008 severity below make
+# the IDE flag every var; EnforceCodeStyleInBuild + TreatWarningsAsErrors turn that into a BUILD ERROR.
+csharp_style_var_elsewhere = false:warning
+csharp_style_var_for_built_in_types = false:warning
+csharp_style_var_when_type_is_apparent = false:warning
+dotnet_diagnostic.IDE0008.severity = warning
 
 # Expression-bodied members
 csharp_style_expression_bodied_accessors = true:silent

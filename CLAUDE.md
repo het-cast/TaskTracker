@@ -2,6 +2,8 @@
 
 This file is the single source of truth for how to work in this repo. Read it fully before every task.
 If anything here conflicts with a request, ask Het before acting.
+It applies to the **whole monorepo**. `web/CLAUDE.md` adds the Angular-specific rules on top of it (it never
+overrides sections 1–2 here); read both before touching anything in `web/`.
 
 ---
 
@@ -28,6 +30,7 @@ If anything here conflicts with a request, ask Het before acting.
 - Teach basics properly as a learner first (not only interview edge cases), with concrete examples; then the interview angle.
 - Lesson format: **short, skimmable, one concept per lesson** → everyday **analogy first** → explanation/example → **🎯 Interview angle** in a separate box → **TL;DR / revision notes**. Readable, well-structured markdown.
 - **Exercises:** end each lesson/step with a few exercises. **Current mode: give the answers right alongside** the exercises (e.g. in a collapsed `<details>` block). A **full strict test** happens after the project is finished — at that point grade strictly.
+  - **Het attempts every exercise before opening the answer**, then tells Claude which ones he got wrong (or skipped). Claude adds each of those to the **weak list** below (topic + what went wrong) and re-tests it later with a different example.
 - **Weak list** (things Het got wrong / skipped — re-test these later with different examples):
   - Reading NuGet/CPM errors and mapping them to the fix (NU1008 — asked for the answer without attempting).
 - **When Het shares an error:** never just patch it so it stops erroring. Explain the root cause and give the proper industry-standard fix. Never silence warnings, disable safeguards (e.g. CPM), or add hacks to make the build pass.
@@ -37,16 +40,16 @@ If anything here conflicts with a request, ask Het before acting.
 
 ## 3. Project overview
 
-**TaskTracker** — a REST API for projects, tasks and tags, with auth to be added.
+**TaskTracker** — a REST API for projects, tasks and tags (JWT auth, per-user ownership) plus an Angular web app that uses it.
 
 | Item | Choice |
 |---|---|
 | Framework | **.NET 10 (LTS)**, pinned via `global.json` (`rollForward: latestFeature`). SDK 11 is also installed — do **not** let anything target `net11.0`. |
-| API style | **Controller-based first**; minimal APIs come later (Phase 6) as a separate learning step |
+| API style | **Controller-based**; minimal APIs (Phase 6) are postponed until after the frontend and the full-codebase review |
 | Architecture | **Clean Architecture**, 4 projects |
 | Database | **PostgreSQL**, installed locally on the Mac (not Docker). DB name: `TaskTracker` |
 | ORM | **EF Core 10**, **code-first migrations**, Npgsql provider |
-| Frontend (later) | **Angular**, from scratch (Phase 7) |
+| Frontend | **Angular 22** app `task-tracker-web` in `web/`, built from scratch (F1–F5). Conventions: `web/CLAUDE.md` |
 | Source control | Git + GitHub, branch **`main`**, Conventional Commits |
 
 ### Domain (Option A — project tracker)
@@ -54,21 +57,41 @@ If anything here conflicts with a request, ask Het before acting.
 - `TaskItem` >──< `Tag` (many-to-many via join table `task_item_tags`)
 - Users (ASP.NET Core Identity, `ApplicationUser` in Infrastructure) 1 ──< many `Project` via `projects.owner_id` (FK, no navigation; cascade). Tags are global/shared.
 
+### Monorepo
+One git repository, two applications, one history.
+
+| Path | What | Toolchain | Rules |
+|---|---|---|---|
+| `src/` (+ root `*.props`, `global.json`, `TaskTracker.slnx`) | .NET 10 backend (API) | `dotnet` CLI, run from the repo root | this file, §6–§8 |
+| `web/` | Angular app **`task-tracker-web`** | Node + npm + Angular CLI, run from `web/` | `web/CLAUDE.md` |
+| `docs/` | Shared docs (`learning-log.md`) | — | §2 |
+
+- **The API contract lives in the backend.** The C# DTOs in `src/TaskTracker.Application/**` are the source of truth; the
+  TypeScript models in `web/` are hand-written mirrors. Any change to a request/response DTO must update the matching
+  TS model in the **same commit**.
+- **Local dev = two processes:** the API (`https://localhost:7201`) and `ng serve` (`http://localhost:4200`). The Angular
+  dev server **proxies `/api` to the API**, so the browser sees one origin and the backend needs **no CORS** in development.
+- **Commits** stay Conventional Commits, with a scope when a change touches one side: `feat(api): …`, `feat(web): …`,
+  `docs: …`. A change that spans the contract (DTO + TS model) is one commit without a side scope.
+- Never run `npm` in the repo root or `dotnet` inside `web/`.
+
 ---
 
 ## 4. Roadmap and status
 
-| Phase | Content | Status |
+Backend phases 0–5 are done; their notes are in `docs/learning-log.md` (the Phase 3 spec is kept in §9).
+
+| Step | Content | Status |
 |---|---|---|
-| 0 | SDK vs runtime, `global.json`, solution/projects, Clean Architecture scaffold, `Directory.Build.props`, CPM, `.editorconfig`, `Program.cs` & middleware pipeline, git setup | ✅ Done |
-| 1 | Domain entities, `AppDbContext`, Fluent configurations, snake_case naming, user secrets, `InitialCreate` migration | ✅ Done |
-| 2 | Projects CRUD vertical slice: DTOs, `IApplicationDbContext`, `ProjectService`, `ProjectsController`, `GlobalExceptionHandler` + ProblemDetails, `.http` tests | ✅ Done and tested |
-| 3 | TaskItems + Tags CRUD, assign tags (many-to-many), filtering, pagination (`PagedResponse<T>`), Include vs projection, N+1, reading generated SQL joins | ✅ Done and tested (spec kept in §9; notes in `docs/learning-log.md`) |
-| 4 | Global error handling | ✅ Already done in Phase 2 (extend with 409 in Phase 3) |
-| 5 | AuthN/AuthZ: ASP.NET Core Identity vs custom JWT (decide with Het), register/login, roles & policies, resource-based authz (projects owned by users → `OwnerId` migration on existing data) | ✅ Done and tested — Identity + custom JWT, refresh-token rotation with reuse detection, `AdminOnly` policy, owner query filters, expand/backfill/contract migrations (notes in `docs/learning-log.md`) |
-| 6 | Rebuild the same API as **minimal APIs**; compare with controllers and when to use which | ⏳ **Next — not started** |
-| 7 | Angular frontend from scratch | Planned |
-| Later / backlog | Map Postgres unique-violation (`23505`) `DbUpdateException` → `ConflictException` in Infrastructure; API reference UI (Scalar); `tests/` projects (unit + integration); consider `SaveChangesInterceptor` for audit; per-IP **rate limiting** on `/api/auth/*`; scheduled cleanup of expired/revoked `refresh_tokens`; constant-time login for unknown emails (timing enumeration); make IDE0008 (`var`) an actual build warning in `.editorconfig` (currently `:silent`, so the no-`var` rule isn't enforced) | Backlog |
+| Backend 0–5 | Clean Architecture scaffold, EF Core + Postgres, Projects/Tasks/Tags CRUD, filtering + pagination, ProblemDetails, Identity + JWT auth with refresh rotation, roles/policies, per-user ownership | ✅ Done and tested |
+| **F1** | **Setup:** Angular CLI scaffold in `web/`, ESLint (angular-eslint) + Prettier, Angular Material + theme, environments, dev proxy to the API, app shell (toolbar + router outlet) | ⏳ **Next — not started** |
+| F2 | **Data layer + Projects read:** TS models mirroring the DTOs, API services, ProblemDetails error handling, projects list + detail with loading/empty/error states | Planned |
+| F3 | **Forms + Projects CRUD:** typed Reactive Forms, client validation mirroring the DataAnnotations, server 400 `errors` mapped onto form fields, create/edit/delete; convert one form to **Signal Forms** to compare | Planned |
+| F4 | **Tasks + Tags:** paged + filtered task list (filters/paging in the URL query string), task create/edit/status, tag assignment, admin-only tag delete | Planned |
+| F5 | **Auth + polish:** register/login/logout, token handling (decide: refresh token in an `HttpOnly` cookie → backend change), functional interceptor with refresh-on-401, guards, role-aware UI, polish | Planned |
+| Review | **Full-codebase review** (backend + frontend), then the strict test from §2 | Planned |
+| 6 | Rebuild the API as **minimal APIs**; compare with controllers and when to use which | Planned (postponed) |
+| Later / backlog | Map Postgres unique-violation (`23505`) `DbUpdateException` → `ConflictException` in Infrastructure; API reference UI (Scalar); `tests/` projects (unit + integration); consider `SaveChangesInterceptor` for audit; per-IP **rate limiting** on `/api/auth/*`; scheduled cleanup of expired/revoked `refresh_tokens`; constant-time login for unknown emails (timing enumeration) | Backlog |
 
 ---
 
@@ -85,6 +108,7 @@ TaskTracker/
 ├── Directory.Packages.props        # Central Package Management (all NuGet versions live here)
 ├── global.json                     # pins SDK 10.0.x
 ├── TaskTracker.slnx                # new XML solution format
+├── web/                            # Angular app task-tracker-web (layout + rules: web/CLAUDE.md)
 └── src/
     ├── TaskTracker.Domain/         # references nothing
     │   ├── Common/                 # BaseEntity, AuditableEntity
@@ -125,7 +149,7 @@ Future: `tests/` folder for test projects (`TaskTracker.Application.UnitTests`, 
 
 - **Dependency rule:** dependencies point inward. Api → Application → Domain; Infrastructure → Application.
 - **Domain** has **zero** package/project references. No EF attributes (`[Key]`, `[MaxLength]`…) on entities — all mapping is Fluent API in Infrastructure.
-- **Application** defines interfaces it needs (`IApplicationDbContext`, later `ICurrentUserService`, etc.); **Infrastructure** implements them.
+- **Application** defines interfaces it needs (`IApplicationDbContext`, `ICurrentUserService`, `IAuthService`); **Infrastructure** implements them.
 - **Api** references Infrastructure **only** so `Program.cs` can call `AddInfrastructure()` (composition root). Controllers talk only to Application services. **Never inject `AppDbContext` into controllers.**
 - **Auth:** Identity (`AddIdentityCore`, not `AddIdentity`) + our own JWT. All JWT/Identity code lives in Infrastructure (`Identity/`); Application only sees `IAuthService` and `ICurrentUserService`. Domain refers to users by id only (`OwnerId`), never `ApplicationUser`.
 - **Authorization:** global **fallback policy = authenticated user** (secure by default; opt out with `[AllowAnonymous]`). Role rules via **named policies** (`Policies.AdminOnly`), not `[Authorize(Roles = "...")]`. **Ownership = query filters:** services start every query from `OwnedProjects` / `OwnedTasks` (filter on `OwnerId == _currentUser.UserId`) → another user's data is **404, never 403**. Never query `_dbContext.Projects` / `TaskItems` directly in those services. The owner always comes from the token, never from a request body.
@@ -139,11 +163,11 @@ Future: `tests/` folder for test projects (`TaskTracker.Application.UnitTests`, 
 ## 7. Coding standards
 
 ### C# style (enforced by `.editorconfig` + `EnforceCodeStyleInBuild` + `TreatWarningsAsErrors`)
-- **Never use `var`.** Always explicit types (`DateTime utcNow = DateTime.UtcNow;`, `foreach (EntityEntry<AuditableEntity> entry in …)`, `WebApplicationBuilder builder = …`). Use **target-typed `new()`** when the type is on the left: `Project project = new() { … };`. (Rule IDE0008 is a warning → build error.)
+- **Never use `var`.** Always explicit types (`DateTime utcNow = DateTime.UtcNow;`, `foreach (EntityEntry<AuditableEntity> entry in …)`, `WebApplicationBuilder builder = …`). Use **target-typed `new()`** when the type is on the left: `Project project = new() { … };`. **Enforced by the build:** `.editorconfig` sets `csharp_style_var_* = false:warning` and `dotnet_diagnostic.IDE0008.severity = warning`; `EnforceCodeStyleInBuild` + `TreatWarningsAsErrors` turn any `var` into `error IDE0008` (verified with a probe file).
 - **File-scoped namespaces** (`namespace X;`). Namespace = folder path.
 - **Private fields:** `private readonly` + **`_camelCase`**. Services and controllers use **classic constructors** assigning to `_fields` (not primary constructors). Primary constructors are fine for `AppDbContext` (just forwards options to base) and simple exception types.
 - **`sealed` by default** for classes and records that aren't designed for inheritance.
-- **Accessibility:** interfaces and DTOs `public`; implementations that only need DI registration (`ProjectService`, configuration classes, mapping classes) are `internal sealed`.
+- **Accessibility:** interfaces and DTOs `public`; implementations that only need DI registration (`ProjectService`, `AuthService`, configuration classes, mapping classes) are `internal sealed`. `public` only where another assembly or a public signature needs the type: `AppDbContext`, `ApplicationUser`, `RefreshToken` (generic args / `DbSet`s of the public context), `DependencyInjection`, `DevelopmentSeeder`.
 - **Async:** service methods end in `Async`; **controller actions do NOT** (MVC strips `Async`, which breaks `CreatedAtAction(nameof(...))`). Pass **`CancellationToken`** through every async call chain, from the controller action parameter down to EF.
 - Naming: PascalCase types/methods/properties, `I`-prefixed interfaces, descriptive names, `TaskItem` not `Task` (avoids clash with `System.Threading.Tasks.Task`). Time properties carry a `Utc` suffix (`CreatedAtUtc`).
 - Comments explain **why**, not what.
@@ -157,6 +181,12 @@ Future: `tests/` folder for test projects (`TaskTracker.Application.UnitTests`, 
 - Entities are classes, **never records** (identity, change tracking).
 - Anemic model (public setters) is the accepted choice for this CRUD app; know the rich-domain (private setters + behaviour methods) alternative.
 - Enum members have explicit values (`Todo = 0, InProgress = 1, Done = 2`).
+- **Known deviations in the existing code** (the rules above are the target; fix these in the full-codebase review, not silently):
+  - `BaseEntity.Id` is `{ get; set; }` (should be `init`) and the file uses 2-space indentation.
+  - `AuditableEntity` has **no namespace** (lives in the global namespace) and isn't `abstract`.
+  - Timestamp properties lack the `Utc` suffix: `AuditableEntity.CreatedAt` / `UpdatedAt`, `TaskItem.DueDate`. DTOs already expose `CreatedAtUtc` / `UpdatedAtUtc` / `DueDateUtc`. Renaming the entity properties renames columns (`created_at` → `created_at_utc`) → **needs a migration and Het's OK**.
+  - `Tag.TaskItems` and `TaskItem.Tags` have public setters (`{ get; set; } = []`); should be getter-only like `Project.Tasks`.
+  - Configuration file name typo: `TagConfiguratoins.cs` (class name `TagConfiguration` is correct).
 
 ### DTOs (Application, inside the feature folder)
 - **`sealed record`**.
@@ -180,7 +210,17 @@ Future: `tests/` folder for test projects (`TaskTracker.Application.UnitTests`, 
 - PUT = full replacement (omitted optional fields become null).
 
 ### Errors
-- Services throw `NotFoundException(entityName, id)` / `ConflictException(message)` (in `Application/Common/Exceptions`).
+- Services throw exceptions from `Application/Common/Exceptions`; `GlobalExceptionHandler` maps them:
+
+  | Exception | Status | ProblemDetails |
+  |---|---|---|
+  | `ValidationException(errors)` | **400** | `HttpValidationProblemDetails`, title "One or more validation errors occurred.", with an `errors` dictionary (same shape as automatic `[ApiController]` validation) |
+  | `UnauthorizedException(message)` | **401** | title "Unauthorized", `detail` = message |
+  | `NotFoundException(entityName, id)` | **404** | title "Resource not found", `detail` = message |
+  | `ConflictException(message)` | **409** | title "Conflict", `detail` = message |
+  | anything else | **500** | title "An unexpected error occurred" only, **no `detail`**; logged |
+
+  403 is not an exception: the authorization middleware returns it (e.g. `AdminOnly`), and `UseStatusCodePages()` turns empty 401/403 bodies into ProblemDetails.
 - `GlobalExceptionHandler : IExceptionHandler` (Api) maps exception → status code and writes ProblemDetails via `IProblemDetailsService`. Log only 500s; **never leak exception messages/stack traces on 500**.
 - `Program.cs`: `AddProblemDetails()`, `AddExceptionHandler<GlobalExceptionHandler>()`, and **`app.UseExceptionHandler()` as the first middleware**.
 - No try/catch in controllers.
@@ -249,6 +289,8 @@ Future: `tests/` folder for test projects (`TaskTracker.Application.UnitTests`, 
 - Manual tests: `src/TaskTracker.Api/TaskTracker.Api.http` with the **REST Client** extension (Huachao Mao). Use `# @name` + `{{name.response.body.$.id}}` variables to chain requests instead of pasting ids. Keep this file updated for every new endpoint.
 - Dev HTTPS cert: `dotnet dev-certs https --trust` (already done if requests work).
 - Check DB directly: `psql -U postgres -d TaskTracker -c '\dt'`.
+- With the frontend: start the API first (above), then in `web/`: `npm start` → `http://localhost:4200`. API calls go
+  through the dev proxy (`web/proxy.conf.json`). See `web/CLAUDE.md` for the frontend commands.
 
 ### Known harmless noise (don't "fix" with hacks)
 - `dotnet watch` prints `❌ Failed to read '.../obj\Debug/net10.0/staticwebassets.development.json'` (Windows `\` path glitch in the tool). Irrelevant for an API; the app runs fine.
