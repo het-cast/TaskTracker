@@ -1,0 +1,7 @@
+# Generated / not ours to format
+package-lock.json
+dist/
+.angular/
+coverage/
+# Prose docs keep their own hand-wrapped layout
+*.md

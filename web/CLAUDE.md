@@ -23,13 +23,13 @@ This file only adds what is specific to the Angular app. If the two ever disagre
 
 | Item | Choice |
 |---|---|
-| Framework | **Angular 22** (latest 22.x), Angular CLI 22, `@angular/build` (esbuild/Vite) builder |
+| Framework | **Angular 22** (scaffolded with 22.3: core 22.3.4, CLI 22.3.2), TypeScript 6, `@angular/build` (esbuild/Vite) builder |
 | Node / npm | Node `^22.22.3 \|\| ^24.15.0 \|\| >=26` (Angular 22 requirement); Het has Node 24 + npm 11 |
 | UI | **Angular Material 22** (Material 3 theme via the `mat.theme()` Sass API), SCSS |
 | State | **Signals** (`signal`, `computed`, `linkedSignal`, `effect` sparingly). **No NgRx** |
-| Rendering | Client-side only (**no SSR**), **zoneless** change detection (`provideZonelessChangeDetection()`, the default for new apps), `OnPush` on every component |
-| Lint / format | **angular-eslint** + **Prettier** (Prettier formats; ESLint checks code quality, never formatting) |
-| Tests | The CLI's default runner (check which one at F1; Vitest in recent versions). **1–2 focused tests per F-step** (see §15), not deferred to the review |
+| Rendering | Client-side only (**no SSR**). **Zoneless** (no `zone.js`; the default, needs no provider) and **`OnPush` is the default change detection in Angular 22** (see §6) |
+| Lint / format | **angular-eslint** 22 + typescript-eslint (flat config `eslint.config.js`, `maxWarnings: 0`) + **Prettier** 3 (`.prettierrc`: single quotes, width 100). Prettier formats; ESLint checks code quality, never formatting |
+| Tests | **Vitest** 5 + jsdom via `@angular/build:unit-test` (`ng test`; Karma is deprecated). **1–2 focused tests per F-step** (see §15), not deferred to the review |
 | Package manager | **npm** with the committed `package-lock.json`. **Ask Het before adding any npm package**, explain why (same rule as NuGet) |
 
 ---
@@ -46,7 +46,7 @@ web/
 └── src/
     ├── main.ts                  # bootstrapApplication(App, appConfig)
     ├── index.html, styles.scss  # global styles + Material theme
-    ├── environments/            # environment.ts (prod), environment.development.ts
+    ├── environments/            # environment-config.ts (shape), environment.ts (prod), environment.development.ts
     └── app/
         ├── app.ts / .html / .scss   # root component = app shell (toolbar + <router-outlet>)
         ├── app.config.ts            # providers: router, HttpClient + interceptors, zoneless, Material
@@ -55,6 +55,7 @@ web/
         │   │                        # state, error handling, layout pieces of the shell
         ├── shared/                  # reusable, dumb UI: components, pipes, directives, ProblemDetails model
         └── features/
+            ├── home/                # temporary landing page (F1), replaced once projects exist
             ├── projects/            # one folder per feature
             │   ├── projects.routes.ts       # lazy-loaded child routes
             │   ├── data/                    # models (DTO mirrors) + API service for this feature
@@ -87,7 +88,9 @@ web/
 
 ## 5. TypeScript
 
-- `strict: true` plus Angular `strictTemplates` (CLI defaults); never weaken them.
+- Strict everywhere. **TypeScript 6 turns `strict` on by default** and Angular 22 turns `strictTemplates` on by default, so
+  `tsconfig.json` doesn't list them (verified with a probe: implicit `any` and `null`→`number` both fail the build).
+  Never add `strict: false` / `strictTemplates: false`.
 - **No `any`** (ESLint error). Use `unknown` and narrow it.
 - **Type inference for locals** (`const total = items.length;`). **Explicit types on public APIs**: exported
   functions, public/protected methods' return types, `input<T>()`/`output<T>()`, service methods, models.
@@ -101,7 +104,8 @@ web/
 ## 6. Components
 
 - **Standalone components only** (the default; never NgModules). Import exactly what the template uses.
-- `changeDetection: ChangeDetectionStrategy.OnPush` on every component.
+- **`OnPush` is the default in Angular 22**, so don't write `changeDetection` at all. Never use
+  `ChangeDetectionStrategy.Eager` (the renamed old `Default`, checked on every cycle).
 - **Dependency injection with `inject()`** in field initialisers, never constructor injection:
   `private readonly projectsApi = inject(ProjectsApi);`
 - **Signal-based APIs:** `input()` / `input.required()`, `output()`, `model()` for two-way binding,
@@ -196,8 +200,8 @@ web/
 - Commands (run in `web/`):
   - `npm ci` after cloning (installs exactly the lockfile).
   - `npm start` → `ng serve` with the proxy → `http://localhost:4200` (start the API first).
-  - `npm run build` and `npm run lint` must pass with **0 errors and 0 warnings** before a step is done
-    (same bar as `dotnet build`). `npm run format` / `format:check` for Prettier.
+  - `npm run build`, `npm run lint` and `npm test -- --watch=false` must pass with **0 errors and 0 warnings**
+    before a step is done (same bar as `dotnet build`); `npm run format:check` must be clean (`npm run format` fixes).
   - Generate with the CLI (`ng generate component features/projects/project-list`), then adjust to these rules.
 - `.gitignore` must cover `node_modules/`, `dist/`, `.angular/cache/`.
 
