@@ -84,8 +84,8 @@ Backend phases 0–5 are done; their notes are in `docs/learning-log.md` (the Ph
 | Step | Content | Status |
 |---|---|---|
 | Backend 0–5 | Clean Architecture scaffold, EF Core + Postgres, Projects/Tasks/Tags CRUD, filtering + pagination, ProblemDetails, Identity + JWT auth with refresh rotation, roles/policies, per-user ownership | ✅ Done and tested |
-| **F1** | **Setup:** Angular CLI scaffold in `web/`, ESLint (angular-eslint) + Prettier, Angular Material + theme, environments, dev proxy to the API, app shell (toolbar + router outlet) | ⏳ **Next — not started** |
-| F2 | **Data layer + Projects read:** TS models mirroring the DTOs, API services, ProblemDetails error handling, projects list + detail with loading/empty/error states | Planned |
+| F1 | **Setup:** Angular CLI scaffold in `web/`, ESLint (angular-eslint) + Prettier, Angular Material + theme, environments, dev proxy to the API, app shell (toolbar + router outlet) | ✅ Done and verified (build/lint/test/format + proxy; notes in `docs/learning-log.md`) |
+| **F2** | **Data layer + Projects read:** TS models mirroring the DTOs, API services, ProblemDetails error handling, projects list + detail with loading/empty/error states | ⏳ **Next** (open: the API needs a token — move auth earlier?) |
 | F3 | **Forms + Projects CRUD:** typed Reactive Forms, client validation mirroring the DataAnnotations, server 400 `errors` mapped onto form fields, create/edit/delete; convert one form to **Signal Forms** to compare | Planned |
 | F4 | **Tasks + Tags:** paged + filtered task list (filters/paging in the URL query string), task create/edit/status, tag assignment, admin-only tag delete | Planned |
 | F5 | **Auth + polish:** register/login/logout, token handling (decide: refresh token in an `HttpOnly` cookie → backend change), functional interceptor with refresh-on-401, guards, role-aware UI, polish | Planned |

@@ -215,3 +215,86 @@ hashed-only refresh tokens, lockout state, backfilled owners, `NOT NULL` with no
     when to remove; never suppress.
 15. Per-IP / per-client rate limiting (`AddRateLimiter`), breached-password checks, MFA, monitoring — plus lockout.
 </details>
+
+---
+
+## F1 — Angular setup (workspace, standalone, templates, signals, DI, dev proxy)
+
+**Built:** Angular 22 workspace `task-tracker-web` in `web/` (`ng new --directory . --skip-git --style scss --routing
+--ssr=false --zoneless --ai-config none`), angular-eslint (flat config, `maxWarnings: 0`, project rules), Prettier
+scripts, Angular Material 22 (M3 azure theme), typed environments, `proxy.conf.json` (`/api` → `https://localhost:7201`),
+app shell (Material toolbar + `<router-outlet>`), lazy-loaded Home page, `**` redirect, 3 Vitest smoke tests.
+**Verified:** 2026-12-21. `npm run build`, `npm run lint`, `npm test` (3/3), `format:check` all clean. Probes: `any`,
+`==` and an untyped export fail lint; implicit `any` and `null`→`number` fail the build (TS 6 strict by default).
+`ng serve` → page renders, `GET :4200/api/projects` reaches the API through the proxy, unknown URLs redirect to `/`.
+
+### Revision notes
+
+**1. Workspace and `angular.json`**
+- `angular.json` = the CLI's build file (≈ `.csproj` + `launchSettings.json`). Each **architect target** (`build`,
+  `serve`, `test`, `lint`) names a **builder** plus options and **configurations** (`production`, `development`).
+- `ng build` defaults to `production` (optimised, hashed file names, budgets); `ng serve` defaults to `development`
+  (source maps, no optimisation, `fileReplacements` swaps in `environment.development.ts`).
+- Budgets fail the build when the bundle grows too much: a performance guard in CI.
+- `main.ts` → `bootstrapApplication(App, appConfig)`; `app.config.ts` is the composition root (≈ `Program.cs`).
+
+**2. Standalone components**
+- A component = TS class + `@Component` metadata (selector, template, styles, **`imports`**). Each component imports
+  exactly what its template uses (≈ C# `using` per file). NgModules are the legacy way: recognise, don't write.
+- Angular 22 defaults: standalone, **zoneless** (no `zone.js`; change detection is triggered by signals, events and
+  async pipes) and **`OnPush`** change detection.
+
+**3. Templates and data binding**
+- Interpolation `{{ value }}` (escaped text) · property binding `[disabled]="isBusy()"` · event binding
+  `(click)="save()"` · two-way `[(value)]="name"` (property + event, "banana in a box").
+- Template expressions are type-checked (`strictTemplates`) and run in the component's context; members used only
+  by the template are `protected`.
+
+**4. Built-in control flow**
+- `@if (cond) { } @else { }`, `@for (item of items(); track item.id) { } @empty { }`, `@switch`, `@let`.
+- `track` tells Angular which DOM node belongs to which item, so a re-fetched list only patches what changed.
+  Track by a stable id, never `$index` for entities.
+
+**5. Signals basics**
+- `signal(v)` = a value container: read `count()`, write `.set()` / `.update()`. `computed(() => …)` derives
+  read-only, cached, lazily recalculated values. Angular knows which template reads which signal, so it re-renders
+  only those views (no `zone.js` guessing).
+- `effect()` is for side effects leaving Angular (storage, logging), never for syncing state.
+- Compared with React: like `useState` + `useMemo` but with automatic dependency tracking (no dependency arrays).
+
+**6. DI with `inject()`**
+- `private readonly api = inject(ProjectsApi);` in a field initialiser (an injection context). Same container idea as
+  .NET DI; `@Injectable({ providedIn: 'root' })` ≈ `AddSingleton` for the app (tree-shakable).
+- Providers can also be registered in `app.config.ts`, on a route, or on a component (a child injector scope).
+- `inject()` beats constructor injection: works in functional guards/interceptors, plays well with inheritance and
+  field initialisers, and keeps types inferred.
+
+**7. Dev proxy**
+- The browser only talks to `http://localhost:4200`. The dev server forwards `/api/*` to `https://localhost:7201`
+  server-to-server, so there is **no cross-origin request** → no CORS needed. `secure: false` because Node doesn't
+  trust the .NET dev certificate.
+- Production equivalent: a reverse proxy (nginx, Azure Front Door/App Gateway, YARP) or the API serving the built
+  files, so the same relative `/api` URL keeps working. The proxy is dev-only; it is not in the build output.
+
+### Interview questions
+
+1. **What is a standalone component and why did Angular move away from NgModules?**
+   <details><summary>Answer</summary>A component that declares its own dependencies in `imports` instead of belonging to an NgModule. Less boilerplate, clearer dependencies per file, better tree-shaking and lazy-loading per component. Default since v19; NgModules still work for legacy code.</details>
+2. **What does zoneless change detection mean, and how does Angular know when to re-render?**
+   <details><summary>Answer</summary>No `zone.js` monkey-patching of every async API. Angular schedules change detection when a signal read by a template changes, on template event handlers, `markForCheck()`, or the async pipe. Smaller bundle, fewer unnecessary checks, clearer stack traces.</details>
+3. **`OnPush` vs `Eager` (old `Default`) change detection?**
+   <details><summary>Answer</summary>`Eager` checks the component on every change-detection cycle. `OnPush` only checks it when an input reference changes, an event fires inside it, a signal it reads changes, or it's marked for check. `OnPush` is the default in Angular 22.</details>
+4. **`signal` vs `computed` vs `effect`?**
+   <details><summary>Answer</summary>`signal`: writable state. `computed`: derived, read-only, memoised, recalculates lazily when its dependencies change. `effect`: runs side effects when signals it reads change; not for deriving state (that causes extra cycles and glitches).</details>
+5. **Why is `track` required in `@for`?**
+   <details><summary>Answer</summary>It identifies each item so Angular can reuse DOM nodes across re-renders (moves/updates instead of destroy/recreate), keeping focus, scroll and component state, and performance. Track by a unique id.</details>
+6. **`inject()` vs constructor injection?**
+   <details><summary>Answer</summary>Same container. `inject()` works anywhere in an injection context (field initialisers, functional guards/interceptors, factory functions), avoids long constructors and `super(...)` chains. It throws if called outside an injection context (e.g. in a `setTimeout`).</details>
+7. **Why does the dev proxy remove the need for CORS?**
+   <details><summary>Answer</summary>CORS is enforced by the browser for cross-origin requests. With the proxy the browser calls its own origin (`localhost:4200`); the dev server makes the call to the API server-to-server, where CORS doesn't apply.</details>
+8. **What happens in production, where `ng serve` and its proxy don't exist?**
+   <details><summary>Answer</summary>The built static files are served by a web server/CDN. Either put a reverse proxy in front that routes `/api` to the API (same origin, still no CORS), or host them on different origins and configure CORS on the API for exactly that origin.</details>
+9. **What are `fileReplacements` and why must environments never hold secrets?**
+   <details><summary>Answer</summary>A build-time swap of one file for another per configuration (e.g. dev vs prod environment). Everything in the frontend bundle is downloadable and readable by anyone, so no secrets, keys or tokens.</details>
+10. **Lazy loading with `loadComponent` / `loadChildren`: what does it buy you?**
+    <details><summary>Answer</summary>The route's code is split into a separate chunk and downloaded only when the route is first visited, keeping the initial bundle small (faster first load). Visible in `ng build` output as "Lazy chunk files".</details>
